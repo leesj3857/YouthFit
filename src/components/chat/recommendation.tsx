@@ -2,7 +2,7 @@
 
 import { useState, type CSSProperties } from "react";
 import Link from "next/link";
-import { ArrowUpRight, ThumbsDown, ThumbsUp } from "lucide-react";
+import { ChevronRight, ThumbsDown, ThumbsUp } from "lucide-react";
 import { SIDO_NAME, type PolicyCandidate, type Recommendation } from "@/lib/api";
 import { daysLeft, formatDate } from "@/lib/format";
 import { CategoryIcon } from "@/components/catalog-icons";
@@ -24,7 +24,7 @@ const stagger = (i: number): CSSProperties => ({ animationDelay: `${i * 70}ms` }
 
 /* 카드의 링크·기간·자격 표시는 모두 policy(공고 DB 값)에서만 만든다. reason·check_points 는 문구로만 보여준다. */
 
-function deadline(p: PolicyCandidate): { label: string; tone: string } {
+export function deadline(p: PolicyCandidate): { label: string; tone: string } {
   if (p.availability === "upcoming") {
     const start = formatDate(p.apply_start);
     return { label: start ? `${start.slice(5)} 접수 시작` : "접수 예정", tone: "text-brand" };
@@ -38,14 +38,14 @@ function deadline(p: PolicyCandidate): { label: string; tone: string } {
   return { label: "기간 확인 필요", tone: "text-grey-500" };
 }
 
-function ageLabel(p: PolicyCandidate) {
+export function ageLabel(p: PolicyCandidate) {
   const { age_limited, min_age: min, max_age: max } = p.eligibility;
   if (!age_limited || (min == null && max == null)) return "나이 제한 없음";
   if (min != null && max != null) return `만 ${min}~${max}세`;
   return min != null ? `만 ${min}세 이상` : `만 ${max}세 이하`;
 }
 
-function regionLabel(p: PolicyCandidate): { text: string; warn: boolean } {
+export function regionLabel(p: PolicyCandidate): { text: string; warn: boolean } {
   const e = p.eligibility;
   if (e.region_scope === "national") return { text: "전국", warn: false };
   const names = e.sido_codes.map((c) => SIDO_NAME[c]).filter(Boolean);
@@ -53,12 +53,26 @@ function regionLabel(p: PolicyCandidate): { text: string; warn: boolean } {
   return e.region_scope === "sigungu" ? { text: `${sido} 일부 시군구만`, warn: true } : { text: `${sido} 거주`, warn: false };
 }
 
-const LINK_LABEL = { apply: "신청 페이지", reference: "안내 페이지", ontong_detail: "온통청년 상세" } as const;
+export const LINK_LABEL = { apply: "신청 페이지", reference: "안내 페이지", ontong_detail: "온통청년 상세" } as const;
 /** DB에서 온 값이라도 http(s) 주소일 때만 링크로 쓴다 */
-const safeUrl = (u: string) => (/^https?:\/\//i.test(u) ? u : null);
+export const safeUrl = (u: string) => (/^https?:\/\//i.test(u) ? u : null);
 
 /** animate=false: 복원된 대화 — 등장 애니메이션 없이 바로 */
-export function RecommendationView({ rec, animate = true, meta }: { rec: RecResult; animate?: boolean; meta?: FeedbackMeta }) {
+export function RecommendationView({
+  rec,
+  animate = true,
+  meta,
+  onOpen,
+  openId,
+}: {
+  rec: RecResult;
+  animate?: boolean;
+  meta?: FeedbackMeta;
+  /** 카드를 누르면 옆 패널에서 자세히 보기 */
+  onOpen: (item: Recommendation) => void;
+  /** 지금 패널에 열려 있는 정책 */
+  openId?: string | null;
+}) {
   return (
     <div className="mt-6">
       <section>
@@ -66,7 +80,7 @@ export function RecommendationView({ rec, animate = true, meta }: { rec: RecResu
         <ul className="-mx-3 mt-1">
           {rec.items.map((item, i) => (
             <li key={item.policy.plcy_no} className={cn(animate && "animate-fade-up")} style={animate ? stagger(i + 1) : undefined}>
-              <PolicyCard item={item} />
+              <PolicyCard item={item} onOpen={onOpen} active={openId === item.policy.plcy_no} />
             </li>
           ))}
         </ul>
@@ -85,18 +99,20 @@ export function RecommendationView({ rec, animate = true, meta }: { rec: RecResu
   );
 }
 
-function PolicyCard({ item }: { item: Recommendation }) {
+/** 카드에 쓸 자격 칩 (패널과 공용) */
+export function eligibilityChips(p: PolicyCandidate): { text: string; warn?: boolean }[] {
+  const e = p.eligibility.employment;
+  return [
+    { text: ageLabel(p) },
+    regionLabel(p),
+    ...(e.length ? [{ text: e.length <= 2 ? e.join("·") : `${e[0]} 외 ${e.length - 1}` }] : []),
+  ];
+}
+
+function PolicyCard({ item, onOpen, active }: { item: Recommendation; onOpen: (item: Recommendation) => void; active: boolean }) {
   const p = item.policy;
   const dl = deadline(p);
-  const region = regionLabel(p);
-  const url = safeUrl(p.official_url);
-  const chips: { text: string; warn?: boolean }[] = [
-    { text: ageLabel(p) },
-    region,
-    ...(p.eligibility.employment.length
-      ? [{ text: p.eligibility.employment.length <= 2 ? p.eligibility.employment.join("·") : `${p.eligibility.employment[0]} 외 ${p.eligibility.employment.length - 1}` }]
-      : []),
-  ];
+  const chips = eligibilityChips(p);
   const body = (
     <>
       <CategoryIcon categories={p.categories} />
@@ -133,22 +149,25 @@ function PolicyCard({ item }: { item: Recommendation }) {
             ))}
           </span>
         )}
-        {url && (
-          <span className="mt-2.5 flex items-center gap-0.5 text-[13px] font-semibold text-brand">
-            {LINK_LABEL[p.url_source] ?? "공식 페이지"} 열기
-            <ArrowUpRight className="size-3.5" strokeWidth={2.4} />
-          </span>
-        )}
+        <span className="mt-2.5 flex items-center gap-0.5 text-[13px] font-semibold text-brand">
+          자세히 보기
+          <ChevronRight className="size-3.5" strokeWidth={2.4} />
+        </span>
       </span>
     </>
   );
-  const cls = "flex items-start gap-3.5 rounded-2xl px-3 py-3.5";
-  return url ? (
-    <a href={url} target="_blank" rel="noopener noreferrer" className={cn(cls, "pressable hover:bg-grey-50")}>
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(item)}
+      aria-pressed={active}
+      className={cn(
+        "pressable flex w-full items-start gap-3.5 rounded-2xl px-3 py-3.5 text-left hover:bg-grey-50",
+        active && "bg-brand-soft/60 hover:bg-brand-soft/60",
+      )}
+    >
       {body}
-    </a>
-  ) : (
-    <div className={cls}>{body}</div>
+    </button>
   );
 }
 

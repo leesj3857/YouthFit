@@ -21,6 +21,7 @@ src/
 │   ├── privacy/page.tsx          # 이용안내·개인정보 처리방침
 │   ├── layout.tsx                # Pretendard 폰트, 메타데이터
 │   ├── api/feedback/route.ts     # POST /api/feedback — 추천 평가(👍/👎) 저장 (Upstash)
+│   ├── api/frame-check/route.ts  # GET /api/frame-check?url= — 공식 사이트를 iframe으로 띄울 수 있는지 헤더로 확인
 │   └── api/policies/route.ts     # GET /api/policies — 온통청년 실시간 조회 (현재 화면에서 미사용)
 ├── components/
 │   ├── chat/chat-composer.tsx    # 홈 입력창 (/chat 으로 이동)
@@ -28,7 +29,8 @@ src/
 │   ├── chat/streaming-text.tsx   # 글자 단위 스트리밍 텍스트
 │   ├── chat/question-widgets.tsx # 질문 위젯: 단일(칩/리스트)·복수
 │   ├── chat/thinking.tsx         # 진행 단계 표시
-│   ├── chat/recommendation.tsx   # 최종 추천 카드 (이유·확인할 점·공식 링크)
+│   ├── chat/recommendation.tsx   # 최종 추천 카드 (이유·확인할 점)
+│   ├── chat/policy-panel.tsx     # 카드를 누르면 열리는 패널: 요약 + 공식 페이지 미리보기(가능한 사이트만)
 │   ├── policy/                   # (현재 미사용) 온통청년 API 정책 피드
 │   ├── layout/                   # 헤더/푸터
 │   └── ui/                       # shadcn/ui
@@ -61,6 +63,9 @@ src/
 - 오류: 404(세션 만료) → 처음부터 다시, 429 → `Retry-After` 안내 + 다시 시도, 연결 실패·5xx → 다시 시도.
 - 개발 서버(Render 무료)는 잠들어 있으면 첫 응답이 1분쯤 걸려서, 6초가 넘으면 "서버를 깨우는 중" 문구를 보여준다.
 - "답변 다시 고르기"는 같은 세션에서 질문을 다시 묻고 답을 통째로 다시 보낸다.
+- 카드를 누르면 새 창 대신 옆 패널(모바일은 아래 시트)이 열린다. 위쪽은 `policy` 값으로 만든 요약, 아래쪽은 공식 페이지 미리보기.
+  미리보기는 `/api/frame-check`가 `X-Frame-Options`, CSP `frame-ancestors`, http 여부를 보고 가능하다고 한 사이트만 iframe으로 띄우고
+  (공식 사이트의 약 1/3은 보안 설정으로 막혀 있음), 막힌 사이트는 "새 창으로 열기" 버튼만 보여준다. 내부망 주소로는 요청하지 않는다.
 - 「다른 정책 더 보기」: 응답의 `has_more`가 true일 때만 칩을 보여준다. 누르면(또는 "더 보여줘"·"다른 거 없어?"처럼 짧게 입력하면)
   같은 세션의 `/recommendations`에 지금까지 화면에 보여준 `plcy_no` 전체를 `exclude_plcy_nos`(최대 45개)로 보내고,
   받은 묶음은 "추가 추천"으로 아래에 이어 붙인다. 답변을 다시 고르거나 새로 찾으면 제외 목록을 비운다.

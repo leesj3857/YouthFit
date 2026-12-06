@@ -16,6 +16,7 @@ import {
   type ApiAnswer,
   type AppliedConditions,
   type ProfileFields,
+  type Recommendation,
   type RecommendationResponse,
   type SessionResponse,
 } from "@/lib/api";
@@ -41,6 +42,7 @@ import { StreamingText } from "./streaming-text";
 import { QuestionWidget } from "./question-widgets";
 import { Thinking } from "./thinking";
 import { RecommendationView, type FeedbackMeta, type RecResult } from "./recommendation";
+import { PolicyPanel } from "./policy-panel";
 import { cn } from "@/lib/utils";
 
 /* ---------- 메시지 모델 ---------- */
@@ -172,6 +174,9 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  /** 옆 패널에서 자세히 보고 있는 정책 */
+  const [panel, setPanel] = useState<Recommendation | null>(null);
+  const closePanel = useCallback(() => setPanel(null), []);
 
   // 비동기 흐름에서 최신 값을 읽기 위한 ref들
   const session = useRef<Session | null>(null);
@@ -480,6 +485,7 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
     carry.current = null;
     firstQuery.current = undefined;
     setMessages([]);
+    setPanel(null);
     setBusy(false);
     setInput("");
     syncUrl();
@@ -619,7 +625,13 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
   const waitingAnswer = messages.some((m) => m.role === "assistant" && m.kind === "text" && m.question && !m.answered);
 
   return (
-    <div className="flex min-h-svh flex-col bg-background [overflow-anchor:none]">
+    <div
+      className={cn(
+        "flex min-h-svh flex-col bg-background transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] [overflow-anchor:none]",
+        // 데스크톱에서 패널이 열리면 대화가 왼쪽으로 비켜난다
+        panel && "lg:pr-[min(560px,45vw)]",
+      )}
+    >
       {/* ---------- 상단 바 ---------- */}
       <header className="sticky top-0 z-30 bg-background/95 sm:bg-background/85 sm:backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-[720px] items-center justify-between px-5">
@@ -663,6 +675,8 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
                     isLast={m.id === lastId}
                     onAnswer={answer}
                     onFollowUp={followUp}
+                    onOpen={setPanel}
+                    openId={panel?.policy.plcy_no ?? null}
                   />
                 ))}
               </div>
@@ -675,7 +689,10 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
       <div
         ref={composerRef}
         style={{ bottom: "var(--kb, 0px)" }}
-        className="pointer-events-none fixed inset-x-0 z-20 bg-gradient-to-t from-background from-60% to-transparent pt-8 sm:pt-10">
+        className={cn(
+          "pointer-events-none fixed inset-x-0 z-20 bg-gradient-to-t from-background from-60% to-transparent pt-8 transition-[right] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:pt-10",
+          panel && "lg:right-[min(560px,45vw)]",
+        )}>
         <div className="pointer-events-auto mx-auto max-w-[720px] px-5 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <form
             onSubmit={(e) => {
@@ -717,6 +734,8 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
           </p>
         </div>
       </div>
+
+      <PolicyPanel item={panel} onClose={closePanel} />
     </div>
   );
 }
@@ -761,6 +780,8 @@ function MessageView({
   isLast,
   onAnswer,
   onFollowUp,
+  onOpen,
+  openId,
 }: {
   msg: Msg;
   showName: boolean;
@@ -768,6 +789,8 @@ function MessageView({
   isLast: boolean;
   onAnswer: (id: string, q: Question, v: AnswerValue | null) => void;
   onFollowUp: (text: string) => void;
+  onOpen: (item: Recommendation) => void;
+  openId: string | null;
 }) {
   const [streamed, setStreamed] = useState(!!msg.restored);
 
@@ -812,7 +835,7 @@ function MessageView({
 
           {msg.rec && streamed && (
             <Reveal instant={msg.restored}>
-              <RecommendationView rec={msg.rec} meta={msg.meta} animate={!msg.restored} />
+              <RecommendationView rec={msg.rec} meta={msg.meta} animate={!msg.restored} onOpen={onOpen} openId={openId} />
             </Reveal>
           )}
 
