@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, ShieldAlert, X } from "lucide-react";
+import { ExternalLink, X } from "lucide-react";
 import type { Recommendation } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { CategoryIcon } from "@/components/catalog-icons";
-import { LINK_LABEL, deadline, eligibilityChips, safeUrl } from "./recommendation";
+import { deadline, eligibilityChips, safeUrl } from "./recommendation";
 import { cn } from "@/lib/utils";
 
 type Frame = { state: "checking" } | { state: "ok"; url: string } | { state: "blocked"; reason?: string };
@@ -26,13 +26,6 @@ async function checkFrame(url: string): Promise<Frame> {
     return { state: "blocked", reason: "error" };
   }
 }
-
-const BLOCK_TEXT: Record<string, string> = {
-  "frame-options": "이 사이트는 보안 설정 때문에 다른 화면 안에서 열 수 없어요.",
-  csp: "이 사이트는 보안 설정 때문에 다른 화면 안에서 열 수 없어요.",
-  http: "이 사이트는 보안 연결(https)을 쓰지 않아 여기서는 미리 볼 수 없어요.",
-  error: "지금은 사이트를 미리 볼 수 없어요.",
-};
 
 /**
  * 추천 카드를 누르면 열리는 패널.
@@ -143,48 +136,20 @@ export function PolicyPanel({ item, onClose }: { item: Recommendation | null; on
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
               <Summary item={item} />
 
-              {/* 공식 페이지 미리보기 */}
-              <div className="flex min-h-[60svh] flex-1 flex-col border-t border-grey-100 bg-grey-50">
-                {frame.state === "checking" && <FrameSkeleton text="공식 페이지를 불러오는 중이에요" />}
-                {frame.state === "ok" && (
-                  <div className="relative flex flex-1 flex-col">
-                    {!loaded && <FrameSkeleton text="공식 페이지를 불러오는 중이에요" overlay />}
-                    <iframe
-                      key={frame.url}
-                      src={frame.url}
-                      title={`${p.name} 공식 페이지`}
-                      onLoad={() => setLoaded(true)}
-                      referrerPolicy="no-referrer"
-                      className="min-h-[60svh] w-full flex-1 bg-white"
-                    />
-                    <p className="shrink-0 px-5 py-2 text-[11px] text-grey-400">
-                      화면이 비어 있거나 신청이 안 되면 위의 “새 창으로 열기”를 눌러주세요.
-                    </p>
-                  </div>
-                )}
-                {frame.state === "blocked" && (
-                  <div className="m-5 flex flex-col items-center rounded-2xl bg-background px-6 py-10 text-center">
-                    <span className="flex size-11 items-center justify-center rounded-full bg-grey-100 text-grey-500">
-                      <ShieldAlert className="size-5" />
-                    </span>
-                    <p className="mt-3 text-[15px] font-semibold text-grey-800">
-                      {url ? "새 창에서 열어 확인해주세요" : "등록된 공식 링크가 없어요"}
-                    </p>
-                    {url && <p className="mt-1 break-keep text-[13px] leading-relaxed text-grey-500">{BLOCK_TEXT[frame.reason ?? "error"] ?? BLOCK_TEXT.error}</p>}
-                    {url && (
-                      <a
-                        href={url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="pressable mt-5 flex items-center gap-1.5 rounded-full bg-brand px-5 py-2.5 text-[14px] font-semibold text-white hover:bg-brand-strong"
-                      >
-                        {LINK_LABEL[p.url_source] ?? "공식 페이지"} 열기
-                        <ExternalLink className="size-4" strokeWidth={2.4} />
-                      </a>
-                    )}
-                  </div>
-                )}
-              </div>
+              {/* 공식 페이지: 화면 안에 열 수 있는 사이트만 보여준다 (막힌 사이트는 위의 "새 창으로 열기"로) */}
+              {frame.state === "ok" && (
+                <div className="relative flex min-h-[60svh] flex-1 flex-col border-t border-grey-100 bg-grey-50">
+                  {!loaded && <FrameSpinner />}
+                  <iframe
+                    key={frame.url}
+                    src={frame.url}
+                    title={`${p.name} 공식 페이지`}
+                    onLoad={() => setLoaded(true)}
+                    referrerPolicy="no-referrer"
+                    className="min-h-[60svh] w-full flex-1 bg-white"
+                  />
+                </div>
+              )}
             </div>
           </>
         )}
@@ -257,11 +222,10 @@ function Summary({ item }: { item: Recommendation }) {
   );
 }
 
-function FrameSkeleton({ text, overlay }: { text: string; overlay?: boolean }) {
+function FrameSpinner() {
   return (
-    <div className={cn("flex flex-1 flex-col items-center justify-center gap-3 py-16", overlay && "absolute inset-0 z-10 bg-grey-50")}>
-      <span className="size-6 animate-spin rounded-full border-2 border-grey-200 border-t-brand" aria-hidden />
-      <p className="text-[13px] text-grey-500">{text}</p>
+    <div className="absolute inset-0 z-10 flex items-center justify-center bg-grey-50" aria-hidden>
+      <span className="size-6 animate-spin rounded-full border-2 border-grey-200 border-t-brand" />
     </div>
   );
 }
