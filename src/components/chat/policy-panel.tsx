@@ -1,59 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { ExternalLink, X } from "lucide-react";
 import type { Recommendation } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { CategoryIcon } from "@/components/catalog-icons";
-import { deadline, eligibilityChips, safeUrl } from "./recommendation";
+import { LINK_LABEL, deadline, eligibilityChips, safeUrl } from "./recommendation";
 import { cn } from "@/lib/utils";
-
-type Frame = { state: "checking" } | { state: "ok"; url: string } | { state: "blocked"; reason?: string };
-
-/** 같은 주소는 다시 묻지 않는다 */
-const frameCache = new Map<string, Frame>();
-
-async function checkFrame(url: string): Promise<Frame> {
-  const hit = frameCache.get(url);
-  if (hit) return hit;
-  try {
-    const r = await fetch(`/api/frame-check?url=${encodeURIComponent(url)}`);
-    const d = (await r.json()) as { embeddable: boolean; reason?: string; url?: string };
-    const f: Frame = d.embeddable ? { state: "ok", url: d.url ?? url } : { state: "blocked", reason: d.reason };
-    frameCache.set(url, f);
-    return f;
-  } catch {
-    return { state: "blocked", reason: "error" };
-  }
-}
 
 /**
  * 추천 카드를 누르면 열리는 패널.
  * 데스크톱: 화면 오른쪽에 붙고 대화는 왼쪽으로 비켜난다 (대화는 계속 쓸 수 있음).
  * 모바일: 아래에서 올라오는 시트.
- * 위쪽은 공고 DB 값으로 만든 요약, 아래쪽은 공식 페이지 미리보기(넣을 수 있는 사이트만).
+ * 공고 DB 값으로 만든 요약과, 공식 페이지를 새 탭으로 여는 버튼.
  */
 export function PolicyPanel({ item, onClose }: { item: Recommendation | null; onClose: () => void }) {
-  const [frame, setFrame] = useState<Frame>({ state: "checking" });
-  const [loaded, setLoaded] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
   const p = item?.policy;
   const url = p ? safeUrl(p.official_url) : null;
-
-  // 정책이 바뀔 때마다 미리보기 가능 여부 확인
-  useEffect(() => {
-    setLoaded(false);
-    if (!url) {
-      setFrame({ state: "blocked", reason: "error" });
-      return;
-    }
-    let alive = true;
-    setFrame(frameCache.get(url) ?? { state: "checking" });
-    void checkFrame(url).then((f) => alive && setFrame(f));
-    return () => {
-      alive = false;
-    };
-  }, [url]);
 
   // Esc 로 닫기, 열릴 때 닫기 버튼에 포커스
   useEffect(() => {
@@ -94,7 +58,7 @@ export function PolicyPanel({ item, onClose }: { item: Recommendation | null; on
         className={cn(
           "fixed z-50 flex flex-col bg-background shadow-[0_-8px_32px_-8px_rgba(0,0,0,0.25)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
           // 모바일: 아래 시트
-          "inset-x-0 bottom-0 h-[92svh] rounded-t-[24px]",
+          "inset-x-0 bottom-0 max-h-[92svh] rounded-t-[24px] lg:max-h-none",
           open ? "translate-y-0" : "translate-y-full",
           // 데스크톱: 오른쪽 패널
           "lg:inset-x-auto lg:top-0 lg:right-0 lg:h-svh lg:w-[min(560px,45vw)] lg:rounded-none lg:border-l lg:border-grey-100 lg:shadow-[-8px_0_32px_-12px_rgba(0,0,0,0.15)]",
@@ -110,17 +74,6 @@ export function PolicyPanel({ item, onClose }: { item: Recommendation | null; on
                 <p className="truncate text-[13px] text-grey-500">{p.org_name ?? "정책 자세히 보기"}</p>
               </div>
               <div className="absolute right-3 flex items-center gap-1">
-                {url && (
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="pressable flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold text-brand hover:bg-brand-soft"
-                  >
-                    새 창으로 열기
-                    <ExternalLink className="size-3.5" strokeWidth={2.4} />
-                  </a>
-                )}
                 <button
                   ref={closeRef}
                   type="button"
@@ -136,18 +89,17 @@ export function PolicyPanel({ item, onClose }: { item: Recommendation | null; on
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
               <Summary item={item} />
 
-              {/* 공식 페이지: 화면 안에 열 수 있는 사이트만 보여준다 (막힌 사이트는 위의 "새 창으로 열기"로) */}
-              {frame.state === "ok" && (
-                <div className="relative flex min-h-[60svh] flex-1 flex-col border-t border-grey-100 bg-grey-50">
-                  {!loaded && <FrameSpinner />}
-                  <iframe
-                    key={frame.url}
-                    src={frame.url}
-                    title={`${p.name} 공식 페이지`}
-                    onLoad={() => setLoaded(true)}
-                    referrerPolicy="no-referrer"
-                    className="min-h-[60svh] w-full flex-1 bg-white"
-                  />
+              {url && (
+                <div className="px-5 pt-1 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="pressable flex w-full items-center justify-center gap-1.5 rounded-2xl bg-brand py-3.5 text-[16px] font-semibold text-white hover:bg-brand-strong"
+                  >
+                    {LINK_LABEL[p.url_source] ?? "공식 페이지"} 열기
+                    <ExternalLink className="size-4" strokeWidth={2.4} />
+                  </a>
                 </div>
               )}
             </div>
@@ -218,14 +170,6 @@ function Summary({ item }: { item: Recommendation }) {
           </ul>
         </div>
       )}
-    </div>
-  );
-}
-
-function FrameSpinner() {
-  return (
-    <div className="absolute inset-0 z-10 flex items-center justify-center bg-grey-50" aria-hidden>
-      <span className="size-6 animate-spin rounded-full border-2 border-grey-200 border-t-brand" />
     </div>
   );
 }
