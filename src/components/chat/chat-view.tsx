@@ -15,6 +15,7 @@ import {
   submitAnswers,
   type ApiAnswer,
   type AppliedConditions,
+  type InterestCode,
   type ProfileFields,
   type Recommendation,
   type RecommendationResponse,
@@ -31,7 +32,6 @@ import {
   STEPS_INTRO,
   STORE_KEY,
   formatAnswer,
-  matchOption,
   toQuestion,
   toValues,
   wantsMore,
@@ -120,7 +120,23 @@ function introText(s: Session) {
   return `${head} 지금 조건으로 신청할 수 있는 정책 후보가 **${s.total.toLocaleString()}건**이에요.${region}`;
 }
 
-const VAR_LABEL: Record<string, string> = { school: "학력", marriage: "혼인 여부", income_bucket: "소득", sigungu: "사는 시군구" };
+const VAR_LABEL: Record<string, string> = {
+  sido: "사는 지역",
+  place: "사는 지역",
+  school: "학력",
+  marriage: "혼인 여부",
+  income_bucket: "소득",
+  sigungu: "사는 시군구",
+};
+
+/** 추천 뒤 "다른 분야로 다시 찾기" 예시. 백엔드 규칙이 관심 분야로 읽는 문장만 쓴다 */
+const SEARCH_SUGGESTIONS: [InterestCode, string][] = [
+  ["housing", "월세 지원도 찾아줘"],
+  ["jobs", "취업 지원도 찾아줘"],
+  ["education", "교육 지원도 찾아줘"],
+  ["finance", "목돈 마련 지원도 찾아줘"],
+  ["welfare", "생활비 지원도 찾아줘"],
+];
 
 /** 서버가 확정한 조건 + 이번 세션에서 고른 칩 답을 다음 질문용으로 정리 */
 function toCarry(s: Session, answers: Answers, prev: Carry | null): Carry {
@@ -129,7 +145,9 @@ function toCarry(s: Session, answers: Answers, prev: Carry | null): Carry {
   // 시도가 바뀌었으면 이전 시군구 답은 의미가 없다
   if (prev && prev.sido_code !== c.sido_code) delete byVar.sigungu;
   for (const q of s.questions) if (answers[q.id]) byVar[q.variable] = answers[q.id];
-  return { age: c.age, sido_code: c.sido_code, employment_status: c.employment_status, interests: c.interests, byVar };
+  // 시도를 칩으로 답했으면 다음 검색부터는 그 시도를 조건으로 보낸다
+  const sido = c.sido_code ?? (s.questions.some((q) => q.variable === "sido" && answers[q.id]) ? byVar.sido?.[0] : null) ?? null;
+  return { age: c.age, sido_code: sido, employment_status: c.employment_status, interests: c.interests, byVar };
 }
 
 /** 새 문장에서 읽힌 조건은 새 값으로, 읽히지 않은 조건은 이전 값으로 */
@@ -150,11 +168,16 @@ function mergeFields(prev: Carry, ext: AppliedConditions): { fields: ProfileFiel
   return { fields, kept };
 }
 
-/** 추천 결과 아래 칩: 더 볼 게 남았으면 「더 보기」, 질문이 있었으면 「답변 다시 고르기」, 항상 「처음부터」 */
-function afterChips(hasMore: boolean, hasQuestions: boolean, shownCount: number) {
+/**
+ * 추천 결과 아래 칩: 더 볼 게 남았으면 「더 보기」, 질문이 있었으면 「답변 다시 고르기」,
+ * 지금 분야가 아닌 「다른 분야로 다시 찾기」 예시 2개, 항상 「처음부터」 (마지막 칩은 흐리게 표시)
+ */
+function afterChips(hasMore: boolean, hasQuestions: boolean, shownCount: number, interests: InterestCode[] = []) {
+  const others = SEARCH_SUGGESTIONS.filter(([i]) => !interests.includes(i)).slice(0, 2).map(([, text]) => text);
   return [
     ...(hasMore && shownCount < MAX_EXCLUDE ? [CHIP_MORE] : []),
     ...(hasQuestions ? [CHIP_REANSWER] : []),
+    ...others,
     CHIP_RESET,
   ];
 }
@@ -274,7 +297,7 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
       carry.current = toCarry(s, acc.current, carry.current);
       const before = s.total;
       session.current = { ...s, total: r.total };
-      const chips = afterChips(r.res.has_more, s.questions.length > 0, r.res.items.length);
+      const chips = afterChips(r.res.has_more, s.questions.length > 0, r.res.items.length, s.conditions.interests);
       shown.current = r.res.items.map((x) => x.policy.plcy_no);
       if (r.res.items.length === 0) {
         rec.current = null;
@@ -386,21 +409,6 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
     if (!askFromQueue(ACKS[Object.keys(acc.current).length % ACKS.length])) await finish(token);
   }
 
-  /** 질문이 떠 있는 상태에서 직접 입력한 경우: 선택지와 맞으면 그 답으로, 아니면 선택지를 다시 안내한다 */
-  function freeAnswer(text: string) {
-    const id = pendingId.current!;
-    const msg = messages.find((m) => m.id === id);
-    const q = msg?.role === "assistant" && msg.kind === "text" ? msg.question : undefined;
-    if (!q) return;
-    const hit = matchOption(q, text);
-    if (hit) return void answer(id, q, hit);
-    patch(id, { answered: true });
-    push({ id: nid(), role: "user", text });
-    const next = nid();
-    pendingId.current = next;
-    push({ id: next, role: "assistant", kind: "text", text: `아래 선택지 중에서 골라주세요. 해당하는 게 없으면 건너뛰어도 괜찮아요.\n\n${q.text}`, question: q });
-  }
-
   /** 같은 세션에서 질문에 다시 답한다 (서버가 이전 답을 전부 덮어쓴다) */
   /** 같은 세션에서 이미 본 정책을 빼고 다음 묶음을 받는다 */
   async function more(userText = "다른 정책도 더 보여줘") {
@@ -419,7 +427,7 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
         push({
           id: nid(), role: "assistant", kind: "text",
           text: "지금 조건으로 더 보여드릴 정책이 없어요. 답변을 바꾸거나 다른 분야를 물어봐 주세요.",
-          followUps: afterChips(false, hasQ, 0),
+          followUps: afterChips(false, hasQ, 0, s.conditions.interests),
         });
         setBusy(false);
         return;
@@ -431,7 +439,7 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
       push({
         id: nid(), role: "assistant", kind: "text",
         text: `이어서 **${r.items.length}건** 더 골랐어요. 지금까지 **${shown.current.length}건**을 보여드렸어요.`,
-        rec: result, meta: feedbackMeta(s.conditions), followUps: afterChips(r.has_more, hasQ, shown.current.length),
+        rec: result, meta: feedbackMeta(s.conditions), followUps: afterChips(r.has_more, hasQ, shown.current.length, s.conditions.interests),
       });
       setBusy(false);
     };
@@ -458,15 +466,17 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
       setBusy(true);
       return retry.current();
     }
+    // 그 밖의 칩은 "다른 분야로 다시 찾기" 예시 → 그 문장으로 새로 찾는다 (나이·지역은 이어 쓴다)
+    if (!pendingId.current) void start(text);
   }
 
   function send(raw: string) {
     const text = raw.trim();
-    if (!text || busy) return;
+    // 역질문 중에는 입력창이 잠겨 있다 (답은 칩으로만 받는다. 백엔드는 선택지 값만 받는다)
+    if (!text || busy || pendingId.current) return;
     setInput("");
-    if (pendingId.current) freeAnswer(text);
-    // 추천을 본 뒤 "더 보여줘" 같은 짧은 말 → 같은 세션에서 다음 묶음
-    else if (rec.current?.hasMore && wantsMore(text)) {
+    // 추천을 본 뒤 "더 보여줘" 같은 짧은 말 → 입력한 말은 말풍선으로만 남고, 실제로는 같은 세션의 더 보기 API를 부른다
+    if (rec.current?.hasMore && wantsMore(text)) {
       void more(text);
     }
     // 추천 뒤에(또는 처음에) 새 문장을 보내면 그 문장으로 새로 찾는다
@@ -699,7 +709,10 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
               e.preventDefault();
               send(input);
             }}
-            className="flex items-end gap-2 rounded-[26px] bg-grey-100 py-2 pr-2 pl-5 transition-shadow focus-within:bg-white focus-within:shadow-[0_0_0_2px_var(--brand),0_8px_24px_-8px_rgba(49,130,246,0.25)]"
+            className={cn(
+              "flex items-end gap-2 rounded-[26px] bg-grey-100 py-2 pr-2 pl-5 transition-[box-shadow,opacity] focus-within:bg-white focus-within:shadow-[0_0_0_2px_var(--brand),0_8px_24px_-8px_rgba(49,130,246,0.25)]",
+              waitingAnswer && "opacity-60",
+            )}
           >
             <textarea
               ref={textareaRef}
@@ -707,19 +720,20 @@ export function ChatView({ initialQuery }: { initialQuery?: string }) {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={onKeyDown}
               rows={1}
+              disabled={waitingAnswer}
               placeholder={
                 empty
                   ? "어떤 혜택이 궁금하세요?"
                   : waitingAnswer
-                    ? "선택지를 고르거나 직접 입력해도 괜찮아요"
-                    : "다른 분야도 물어보세요 (나이·지역은 그대로 써요)"
+                    ? "위 선택지에서 골라주세요"
+                    : "다른 조건으로 다시 찾기"
               }
               aria-label="메시지 입력"
-              className="field-sizing-content max-h-40 min-h-[40px] flex-1 resize-none bg-transparent py-2 text-[16px] leading-6 text-grey-900 outline-none placeholder:text-grey-400"
+              className="field-sizing-content max-h-40 min-h-[40px] flex-1 resize-none bg-transparent py-2 text-[16px] leading-6 text-grey-900 outline-none placeholder:text-grey-400 disabled:cursor-not-allowed"
             />
             <button
               type="submit"
-              disabled={!input.trim() || busy}
+              disabled={!input.trim() || busy || waitingAnswer}
               aria-label="보내기"
               className="pressable flex size-10 shrink-0 items-center justify-center rounded-full bg-brand text-white hover:bg-brand-strong disabled:bg-grey-300"
             >

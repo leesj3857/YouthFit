@@ -49,19 +49,6 @@ export function formatAnswer(q: Question, raw: AnswerValue): string {
   return w.options.find((o) => o.value === raw)?.label ?? String(raw);
 }
 
-/** 직접 입력한 문장에서 선택지를 찾는다 (딱 하나만 맞을 때) */
-export function matchOption(q: Question, text: string): string | null {
-  if (q.widget.type !== "single") return null;
-  const norm = (s: string) => s.replace(/[\s·~,.]/g, "");
-  const t = norm(text);
-  if (t.length < 2) return null;
-  const hits = q.widget.options.filter((o) => {
-    const l = norm(o.label);
-    return t.includes(l) || (t.length >= 2 && l.includes(t));
-  });
-  return hits.length === 1 ? hits[0].value : null;
-}
-
 /** 새로고침해도 대화를 복원하기 위한 sessionStorage 키 */
 export const STORE_KEY = "youthfit-chat-v3";
 
